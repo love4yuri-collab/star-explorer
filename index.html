@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#050814">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="StarFinder AR">
+  <title>StarFinder AR · 별자리 탐색 &amp; 은하수 촬영 가이드</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app-root">
+    <!-- Camera AR Background -->
+    <video id="camera-video" class="camera-video hidden" playsinline autoplay muted></video>
+
+    <!-- Main Fullscreen Sky Canvas -->
+    <canvas id="sky-canvas" class="sky-canvas" aria-label="별자리 및 은하수 AR 뷰어"></canvas>
+
+    <!-- Top Floating HUD -->
+    <header class="top-hud">
+      <button id="btn-location" class="hud-pill" type="button" title="관측 위치 변경">
+        <span class="dot live-dot" id="gps-dot"></span>
+        <span id="location-label">서울</span>
+        <span class="hud-sub" id="coords-label">37.57°N 126.98°E</span>
+      </button>
+
+      <div class="hud-actions">
+        <button id="btn-ar" class="icon-btn" type="button" title="AR 카메라 전환" aria-label="AR 카메라">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+        </button>
+        <button id="btn-sensor" class="icon-btn" type="button" title="실시간 센서 모드" aria-label="센서 모드">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+          </svg>
+        </button>
+        <button id="btn-lock" class="icon-btn" type="button" title="화면 방향 고정" aria-label="화면 고정">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="11" width="16" height="10" rx="2"/>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          </svg>
+        </button>
+        <button id="btn-night" class="icon-btn night-toggle" type="button" title="적색 야간 모드(암순응 보호)" aria-label="적색 야간 모드">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Sub Status Strip: Heading / FOV / Core Hint -->
+    <div class="telemetry-strip">
+      <div class="telemetry-chip" id="heading-chip">
+        <span>방위</span> <strong id="hud-az">180°</strong>
+        <span class="sep">·</span>
+        <span>고도</span> <strong id="hud-alt">25°</strong>
+      </div>
+      <button class="telemetry-chip clickable" id="btn-core-jump" type="button" title="은하수 중심부로 시선 이동">
+        <span class="mw-badge"></span>
+        <span>은하수 중심</span>
+        <strong id="hud-core-alt">--°</strong>
+      </button>
+      <div class="telemetry-chip subtle" id="mode-badge">드래그 탐색</div>
+    </div>
+
+    <!-- Reticle Center Info -->
+    <div class="center-reticle" aria-hidden="true">
+      <span class="reticle-ring"></span>
+      <span class="reticle-dot"></span>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Quick Time-Travel Bar (visible on Explore tab) -->
+    <section id="time-bar" class="time-bar">
+      <div class="time-bar-top">
+        <div class="time-readout">
+          <span id="time-date-label">2027.01.01</span>
+          <strong id="time-clock-label">22:00</strong>
+          <span id="time-offset-badge" class="offset-pill">현재</span>
+        </div>
+        <div class="time-actions">
+          <button id="btn-play-time" class="mini-btn" type="button" title="시간 자동 재생">▶ 재생</button>
+          <button id="btn-jump-optimal" class="mini-btn accent" type="button" title="은하수 최적 시간으로 이동">최적 시간</button>
+          <button id="btn-reset-now" class="mini-btn" type="button" title="현재 시각으로 복귀">현재</button>
+        </div>
+      </div>
+      <div class="time-slider-row">
+        <span class="range-edge">-12h</span>
+        <input id="time-slider" type="range" min="-720" max="720" step="5" value="0" aria-label="관측 시간 조절">
+        <span class="range-edge">+12h</span>
+      </div>
+      <div class="quick-status-row" id="quick-sky-status">
+        <span id="qs-moon">달 --%</span>
+        <span class="sep">·</span>
+        <span id="qs-twilight">박명 계산 중</span>
+        <span class="sep">·</span>
+        <span id="qs-window">최적 창 --</span>
+      </div>
+    </section>
+
+    <!-- Object Detail Card (shown when tapping a star/planet/DSO/constellation) -->
+    <aside id="detail-card" class="detail-card hidden" aria-live="polite">
+      <div class="detail-header">
+        <div>
+          <span id="detail-type" class="detail-type">항성</span>
+          <h3 id="detail-name">시리우스</h3>
+          <p id="detail-sub" class="detail-sub">Sirius · α CMa</p>
+        </div>
+        <button id="btn-close-detail" class="close-btn" type="button" aria-label="닫기">✕</button>
+      </div>
+      <div class="detail-metrics" id="detail-metrics"></div>
+      <p id="detail-desc" class="detail-desc"></p>
+      <div class="detail-footer">
+        <button id="btn-point-target" class="pill-btn primary" type="button">시선 맞추기</button>
+        <button id="btn-detail-tip" class="pill-btn" type="button">촬영 팁 보기</button>
+      </div>
+    </aside>
+
+    <!-- Drawer Panels (Milky Way / NPF Calculator / Checklist & Settings) -->
+    <section id="sheet-container" class="sheet-container hidden" role="dialog" aria-modal="false">
+      <div class="sheet-handle-bar">
+        <div class="sheet-handle"></div>
+        <button id="btn-close-sheet" class="close-btn" type="button" aria-label="시트 닫기">✕</button>
+      </div>
+
+      <!-- Tab: Milky Way Planner -->
+      <div id="panel-milkyway" class="sheet-panel hidden">
+        <div class="panel-header">
+          <div>
+            <h2>은하수 촬영 플래너</h2>
+            <p class="panel-sub">은하수 중심부(궁수자리 방향) 고도 · 박명 · 달 간섭 분석</p>
+          </div>
+          <span id="mw-score-badge" class="score-badge">분석 중</span>
+        </div>
+
+        <div class="date-nav">
+          <button id="btn-prev-day" class="mini-btn" type="button">◀ 전날</button>
+          <input id="mw-date-input" class="date-input" type="date" aria-label="관측 날짜">
+          <button id="btn-next-day" class="mini-btn" type="button">다음날 ▶</button>
+          <button id="btn-peak-summer" class="mini-btn accent" type="button" title="은하수 성수기(여름 신월 근처)로 이동">여름 성수기</button>
+        </div>
+
+        <div class="optimal-card" id="mw-optimal-card">
+          <div class="optimal-label">오늘 밤 최적 촬영 시간</div>
+          <div class="optimal-time" id="mw-optimal-window">계산 중...</div>
+          <p class="optimal-note" id="mw-optimal-reason"></p>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-legend">
+            <span><i class="lg lg-core"></i>은하수 중심 고도</span>
+            <span><i class="lg lg-moon"></i>달 고도</span>
+            <span><i class="lg lg-opt"></i>최적 구간</span>
+          </div>
+          <div id="mw-chart-wrap" class="mw-chart-wrap" aria-label="은하수 및 달 고도 그래프"></div>
+          <p class="chart-hint">그래프를 탭하거나 드래그하면 해당 시각의 하늘로 즉시 이동합니다.</p>
+        </div>
+
+        <div class="stats-grid" id="mw-stats-grid"></div>
+      </div>
+
+      <!-- Tab: NPF Exposure Calculator -->
+      <div id="panel-npf" class="sheet-panel hidden">
+        <div class="panel-header">
+          <div>
+            <h2>NPF · 노출 계산기</h2>
+            <p class="panel-sub">별 흐름(점상 붕괴) 없는 최대 셔터스피드와 추천 촬영값</p>
+          </div>
+        </div>
+
+        <div class="preset-chips" id="npf-presets"></div>
+
+        <div class="npf-result-grid">
+          <div class="result-card primary">
+            <span class="result-label">NPF 룰 권장 (정밀)</span>
+            <strong id="npf-shutter" class="result-value">13.2초</strong>
+            <span id="npf-badge" class="result-sub">점상 유지 우수</span>
+          </div>
+          <div class="result-card">
+            <span class="result-label">500 룰 (간이 참고)</span>
+            <strong id="rule500-shutter" class="result-value">25.0초</strong>
+            <span class="result-sub">고화소에선 흐림 가능</span>
+          </div>
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <label for="npf-focal">실제 초점거리 (mm)</label>
+            <strong id="npf-focal-val">20 mm</strong>
+          </div>
+          <input id="npf-focal" type="range" min="4" max="85" step="0.5" value="20">
+
+          <div class="slider-row">
+            <label for="npf-aperture">조리개 (F값)</label>
+            <strong id="npf-aperture-val">f/1.8</strong>
+          </div>
+          <input id="npf-aperture" type="range" min="1.2" max="5.6" step="0.1" value="1.8">
+
+          <div class="slider-row">
+            <label for="npf-pitch">센서 픽셀 피치 (μm)</label>
+            <strong id="npf-pitch-val">5.9 μm</strong>
+          </div>
+          <input id="npf-pitch" type="range" min="1.0" max="8.5" step="0.1" value="5.9">
+
+          <div class="slider-row">
+            <label for="npf-crop">센서 크롭 계수</label>
+            <strong id="npf-crop-val">1.0x (풀프레임)</strong>
+          </div>
+          <input id="npf-crop" type="range" min="1.0" max="7.0" step="0.1" value="1.0">
+        </div>
+
+        <div class="recipe-card" id="npf-recipe">
+          <h4>추천 기본 세팅</h4>
+          <div class="recipe-items" id="npf-recipe-items"></div>
+          <p class="recipe-note">※ 은하수 중심부가 높거나 광해가 적다면 ISO를 낮추고, 스마트폰은 야간/프로 모드에서 RAW(DNG) + 삼각대를 사용하세요.</p>
+        </div>
+      </div>
+
+      <!-- Tab: Checklist, Location & Settings -->
+      <div id="panel-settings" class="sheet-panel hidden">
+        <div class="panel-header">
+          <div>
+            <h2>촬영 체크리스트 · 보정</h2>
+            <p class="panel-sub">관측 위치, 나침반 편각·화각 보정, 표시 레이어 설정</p>
+          </div>
+        </div>
+
+        <div class="setting-block">
+          <h3>관측 위치 (오프라인 프리셋 &amp; GPS)</h3>
+          <div class="location-actions">
+            <button id="btn-use-gps" class="pill-btn primary" type="button">📍 현재 GPS 위치 사용</button>
+          </div>
+          <div class="preset-chips" id="location-presets"></div>
+        </div>
+
+        <div class="setting-block">
+          <h3>센서 · AR 보정</h3>
+          <div class="slider-row">
+            <label for="calib-offset">나침반 수동 미세 보정</label>
+            <strong id="calib-offset-val">0°</strong>
+          </div>
+          <input id="calib-offset" type="range" min="-30" max="30" step="0.5" value="0">
+          <p class="helper-text" id="wmm-info">진북 편각(WMM 추정): -8.5° 자동 적용 중</p>
+
+          <div class="slider-row">
+            <label for="fov-slider">카메라 수직 화각 (FOV)</label>
+            <strong id="fov-val">62°</strong>
+          </div>
+          <input id="fov-slider" type="range" min="32" max="105" step="1" value="62">
+          <div class="lens-btns">
+            <button class="mini-btn" data-fov="90" type="button">0.5x 초광각</button>
+            <button class="mini-btn" data-fov="62" type="button">1x 광각</button>
+            <button class="mini-btn" data-fov="38" type="button">2x 망원</button>
+          </div>
+          <p class="helper-text">주변 차량·삼각대에서 10m 이상 떨어져 8자 보정 후, 달이나 북극성에 오버레이를 맞추면 정확도가 크게 올라갑니다.</p>
+        </div>
+
+        <div class="setting-block">
+          <h3>하늘 표시 레이어</h3>
+          <div class="toggle-grid" id="layer-toggles"></div>
+        </div>
+
+        <div class="setting-block">
+          <div class="block-head">
+            <h3>은하수 촬영 체크리스트</h3>
+            <button id="btn-reset-checklist" class="mini-btn" type="button">초기화</button>
+          </div>
+          <ul id="checklist-items" class="checklist"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="주요 메뉴">
+      <button class="nav-btn active" data-tab="explore" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/>
+        </svg>
+        <span>탐색</span>
+      </button>
+      <button class="nav-btn" data-tab="milkyway" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 17c4-6 14-12 18-10-4 6-14 12-18 10z"/>
+          <circle cx="12" cy="12" r="2.2"/>
+        </svg>
+        <span>은하수</span>
+      </button>
+      <button class="nav-btn" data-tab="npf" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <polyline points="12 7 12 12 15 14"/>
+        </svg>
+        <span>NPF 계산</span>
+      </button>
+      <button class="nav-btn" data-tab="settings" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 11l3 3L22 4"/>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+        </svg>
+        <span>체크/설정</span>
+      </button>
+    </nav>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
