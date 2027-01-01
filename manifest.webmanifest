@@ -1,0 +1,19 @@
+{
+  "name": "별자리 탐색 · 은하수 촬영 가이드 (StarFinder AR)",
+  "short_name": "StarFinder AR",
+  "description": "GPS와 스마트폰 센서를 활용한 AR 별자리 탐색 및 은하수 촬영 플래너",
+  "lang": "ko",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#050814",
+  "theme_color": "#050814",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
